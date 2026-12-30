@@ -1,0 +1,71 @@
+---
+title: "Species richness modelling - results"
+author: "Ben Cresswell"
+date: today
+date-format: "DD/MM/YYYY"
+format:
+  html:
+    theme: spacelab
+    toc: true
+    number-sections: true
+execute:
+  warning: false
+  message: false
+---
+
+
+```{r}
+#| label: setup
+#| include: false
+source(here::here("code/packages.R"))
+source(here::here("code/helper_functions.R"))
+load(here::here("data/Rdata/tid_sr_obs.Rda"))
+load(here::here("data/Rdata/sr_biogeo_model.Rda"))
+```
+
+
+# Notes
+
+After testing a few error distributions, we settled on negbinom (no ZI) as the best fitting model, with Site (not nested in Reef) as random effect. Raw observations are used - rarefaction is not required as observations are standardised by transect.
+
+
+# Conditional effects
+```{r}
+sr_biogeo_mod_final |> conditional_effects() |> plot(ask = FALSE, points = FALSE)
+```
+
+
+# Summary table (link scale)
+```{r}
+fixef_table(sr_biogeo_mod_final, exponentiate = FALSE)
+```
+
+Only a clear effect of Reef Area (P = 0.99), so only this predictor is carried forward.
+
+
+# Effect size: smallest vs largest reefs
+```{r}
+reef_range <- list(Reef_1_Area = range(tid_sr_obs$Reef_1_Area))
+
+sr_reef_range <-
+  sr_biogeo_mod_final |>
+  emmeans(~ Reef_1_Area, at = reef_range, tran = "log") |>
+  regrid(transform = "response")
+
+sr_reef_range
+```
+
+So over 2 species per transect at the smallest reefs (CI 1.7 - 3.2) compared to less than 1 at the largest reefs (CI 0.6 - 1.2)
+
+
+# Contrast ratio
+The double regrid gets the contrast on the ratio scale. Shown with 95% and 80% HPD intervals.
+
+```{r}
+sr_ratio <- sr_reef_range |> regrid(transform = "log")
+
+pairs(sr_ratio, type = "response", level = 0.95)
+pairs(sr_ratio, type = "response", level = 0.8)
+```
+
+So almost 3 x more predator species per transect at the smallest reefs (95% HPD 1.4 - 4.5)

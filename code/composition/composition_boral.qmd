@@ -1,0 +1,235 @@
+---
+title: "Multivariate composition modelling with boral"
+author: "Ben Cresswell"
+date: today
+date-format: "DD/MM/YYYY"
+execute:
+  warning: false
+  message: false
+---
+
+
+# Overview
+This document takes the raw data (preds) and performs a Bayesian multivariate analysis. The aim here is to try to determine if there are certain species or groups of predators that dominate on different reef sizes. Given the differences identified by the univariate model for species richness, we might expect some differences in assemblage composition. Alternatively, the univariate results could be related to common monotonic differences in predator abundances. There must be something driving the species richness patterns. At this point I think I have 2 potential hypotheses:
+
+1. Patterns of species richness are caused by uniform differences in species abundance among reef size - or perhaps this could be put another way: the main drivers of species distribution and abundance are likely going to be the biogeographic ones, so we'd expect the effect of those to mask the reef size patterns.
+
+2. Patterns of species richness are caused by differences in the abundance of certain species or groups of species among reef sizes. The rationale behind this hypothesis is that there may be something particular about small reefs that favour certain types of predator - highly pelagic, less reef-associated potentially? This would also help make sense of the interaction in the habitat-reef size model where it is LOW complexity on small reefs that predicts for highest number of species.
+
+# Note on sample sizes and study system balance
+The base dataframe (preds - 1312 rows) contains observations for 538 unique transects, conducted across 79 site depths at 33 sites over 13 reefs. There are 101 species recorded across the study, however a very large number of species only have 1 observation in the whole study and a large number of transects have 0 or 1 predator observed. This presents a problem in modelling space and requires some thought about how to handle the analysis.
+
+## Decisions made:
+
+Here we have chosen a path which compromises in the following ways:
+
+- Aggregating observations at site level: this means we lose transect level information, but we also reduce the noise inherent at this level
+- Removing species below a threshold of observations across the whole study - we are interested in understanding the dominant drivers in differences among the reefs in this system and ultra-rare one off species are unlikely to be driving these patterns.
+- Because of the aggregation at site level, we need a means of standardising for survey effort. It is not possible to incorporate an offset term in boral, so we will use another means of achieving this. More below..
+
+
+# Prep environment
+```{r}
+#| label: setup
+#| include: false
+source(here::here("code/packages.R"))
+source(here::here("code/extras.R"))
+source(here::here("code/helper_functions.R"))
+load(here::here("data/Rdata/preds.Rdata"))
+library(boral)     # requires JAGS
+library(ggboral)
+```
+
+# Data preparation
+We start with preds and wrangle into site level data with only core predator species remaining:
+
+```{r}
+# --- 1) Long counts by Site × Species ---
+site_speccount <-
+  preds |>
+  group_by(Site, Binomial) |>
+  summarise(Count = sum(Number), .groups = "drop")
+
+# --- 2) Occurrence across sites (for core species threshold) ---
+site_occurrence <-
+  site_speccount |>
+  filter(Count > 0) |>
+  group_by(Binomial) |>
+  summarise(n_sites = n(), .groups = "drop") |>
+  arrange(desc(n_sites))
+
+core_species <-
+  site_occurrence |>
+  filter(n_sites >= 8) |>
+  pull(Binomial)
+
+# --- 3) Wide Site × Species matrix (raw counts) ---
+site_wide <-
+  site_speccount |>
+  filter(Binomial %in% core_species) |>
+  pivot_wider(
+    names_from  = Binomial,
+    values_from = Count,
+    values_fill = 0
+  )
+
+# Drop any sites with all-zero rows after filtering (boral can't handle them)
+nonzero_rows <- rowSums(site_wide |> select(-Site)) > 0
+site_wide <- site_wide[nonzero_rows, ]
+
+# Response matrix for boral
+Y_site <-
+  site_wide |>
+  select(-Site) |>
+  as.matrix()
+
+# --- 4) Effort (transects per site) ---
+site_effort <-
+  preds |>
+  distinct(Reef_1, Site, T_ID) |>
+  count(Reef_1, Site, name = "n_transects")
+
+# --- 5) Site-level covariates (one row per Site) ---
+site_env <-
+  preds |>
+  distinct(Reef_1, Site, Reef_1_Area, Reef_100, dCT, dGBR) |>
+  left_join(site_effort, by = c("Reef_1", "Site")) |>
+  mutate(log_n_transects = log(n_transects))
+
+# --- 6) Align X rows to Y rows (critical) ---
+X_site <-
+  site_env |>
+  filter(Site %in% site_wide$Site) |>
+  arrange(match(Site, site_wide$Site))
+
+stopifnot(identical(X_site$Site, site_wide$Site))
+```
+
+
+# Species threshold
+Species must occur at 8 or more sites. We can try different levels and conduct sensitivity analysis later.
+
+
+# Colinearity between effort and reef size
+```{r}
+summary(log(site_effort$n_transects))
+
+area_cor_df <-
+  preds |>
+  select(Reef_1_Area, T_ID) |>
+  distinct() |>
+  count(Reef_1_Area, name = "n_transects")
+
+cor.test(area_cor_df$Reef_1_Area, area_cor_df$n_transects)
+```
+0.4 - no major correlation between reef size and survey effort, so we can include both in the model without worrying about collinearity issues.
+
+
+# Fit models
+Full biogeography model, and a reef size only model for comparison.
+
+```{r}
+mcmc_control <- list(n.burnin = 1000, n.iteration = 7000, n.thin = 30, seed = 123)
+
+fit_boral <- function(formula_X) {
+  boral(
+    y = Y_site,
+    X = X_site,
+    family = "negative.binomial",
+    formula.X = formula_X,
+    row.eff = "random",
+    lv.control = list(num.lv = 2),
+    mcmc.control = mcmc_control,
+    calc.ics = TRUE,  # information criteria for model comparison
+    save.model = TRUE,
+    model.name = file.path(tempdir(), "jagsboralmodel.txt")
+  )
+}
+
+boral_site_mod <- fit_boral(~ scale(Reef_1_Area) + scale(dCT) + scale(dGBR) + scale(Reef_100) + log_n_transects)
+boral_site_mod_size <- fit_boral(~ scale(Reef_1_Area) + log_n_transects)
+
+save(boral_site_mod, file = here::here("data/Rdata/boral_site_mod.rda"))
+save(boral_site_mod_size, file = here::here("data/Rdata/boral_site_mod_size.rda"))
+```
+
+
+# Model checks
+
+```{r}
+# Parameters failing the Geweke convergence diagnostic after Holm adjustment
+geweke_flags <- function(mod) {
+  z <- unlist(mod$geweke.diag[[1]])
+  tibble(param = names(z),
+         z = z,
+         p_raw = 2 * pnorm(abs(z), lower.tail = FALSE),
+         p_holm = p.adjust(p_raw, method = "holm")) |>
+    filter(p_holm < 0.05) |>
+    arrange(p_holm)
+}
+
+# Ordination of sites on the two latent variables
+# (boral labels sites by row number, which matches the row order of X_site)
+plot_ordination <- function(mod) {
+  scores <- gg_lvsplot(mod, include = "objects")$data |>
+    bind_cols(X_site)
+
+  ggplot(scores, aes(lv1, lv2)) +
+    geom_point(aes(colour = Reef_1_Area), size = 3) +
+    geom_text(aes(label = Reef_1), vjust = -1, size = 3) +
+    scale_colour_continuous(low = "lightblue", high = "darkblue") +
+    theme_bjc()
+}
+```
+
+## Full model
+```{r}
+plot(boral_site_mod)
+boral_site_mod$geweke.diag$prop.exceed
+geweke_flags(boral_site_mod)
+plot_ordination(boral_site_mod)
+```
+
+## Reef size model
+```{r}
+plot(boral_site_mod_size)
+boral_site_mod_size$geweke.diag$prop.exceed
+geweke_flags(boral_site_mod_size)
+plot_ordination(boral_site_mod_size)
+```
+
+
+# Species coefficients
+
+## Full model
+```{r}
+terms <- c("scale(Reef_1_Area)", "scale(dCT)", "scale(dGBR)", "scale(Reef_100)", "log_n_transects")
+
+full_coefs <- map(set_names(terms), \(term) extract_boral_xcoefs(boral_site_mod, term))
+
+for (term in terms) {
+  cat("\n=====", term, "=====\n")
+  print(summary(full_coefs[[term]]))
+  print(full_coefs[[term]], n = Inf)
+}
+```
+
+## Reef size model
+```{r}
+size_coefs <- extract_boral_xcoefs(boral_site_mod_size, "scale(Reef_1_Area)")
+
+summary(size_coefs)
+print(size_coefs, n = Inf)
+```
+
+
+# Comparing information criteria
+
+```{r}
+boral_site_mod$ics
+boral_site_mod_size$ics
+
+boral_site_mod$ics["Conditional DIC"] - boral_site_mod_size$ics["Conditional DIC"]
+```
+
+So more support for the full model - will carry forward

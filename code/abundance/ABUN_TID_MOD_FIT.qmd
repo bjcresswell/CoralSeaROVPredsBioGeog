@@ -1,0 +1,221 @@
+---
+title: "Modelling predator abundance against biogeographic parameters"
+author: "Ben Cresswell"
+date: today
+date-format: "DD/MM/YYYY"
+format:
+  html:
+    theme: cosmo
+    highlight-style: a11y
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    number-sections: true
+    code-tools: true
+    code-copy: true
+    code-overflow: wrap
+    embed-resources: true
+    df-print: default
+    fig-height: 5
+    fig-width: 8
+editor_options:
+  chunk_output_type: inline
+execute:
+  warning: false
+  message: false
+---
+
+
+```{r}
+#| label: setup
+#| include: false
+source(here::here("code/packages.R"))
+source(here::here("code/extras.R"))
+source(here::here("code/helper_functions.R"))
+load(here::here("data/Rdata/predsum.Rdata"))
+load(here::here("data/Rdata/rmetadata.Rdata"))
+```
+
+
+# Introduction
+This document models predator abundance against the main biogeography and isolation-type metrics that might be expected to explain large scale patterns in abundance.
+
+```{r}
+predsum |> glimpse()
+```
+
+
+## North-South variables
+**Site_lat**          cont var - distance from equator in ° latitude  
+**dCT**               cont var - distance from center of Coral Triangle in km  
+**Region**            4 factor cat var - Far North, North, Central, South. Could be used if cont vars don't work
+
+## East-West variables
+**Site_long**         cont var - distance from UTC in ° long  
+**dGBR**              cont var - distance from GBR shelf in km. More usable.
+
+## Habitat patch isolation variables
+**Reef_1_Area**       cont var - size of reef in kHa  
+**Reef_Size**         categorical version of Reef_1_Area, split into 3 levels  
+**Reef_100**          cont var - amount of reef area within 100km in kHa
+
+
+# Co-linearity of the NSEW predictors
+Easiest to do this with the metadata
+
+```{r}
+# Lat vs dCT
+rmetadata |>
+  select(Site_lat, dCT) |>
+  distinct() |>
+  ggplot() +
+  geom_point(aes(x = -Site_lat, y = dCT)) +
+  geom_smooth(aes(x = -Site_lat, y = dCT), method = "glm") +
+  theme_minimal() +
+  scale_y_continuous(name = "Distance from CT (km)") +
+  scale_x_continuous(name = "Latitude (°S)")
+
+# Long vs dGBR
+rmetadata |>
+  select(Site_long, dGBR) |>
+  distinct() |>
+  ggplot() +
+  geom_point(aes(x = Site_long, y = dGBR)) +
+  geom_smooth(aes(x = Site_long, y = dGBR), method = "glm") +
+  theme_minimal() +
+  scale_y_continuous(name = "Distance from GBR (km)") +
+  scale_x_continuous(name = "Longitude (°E)")
+```
+
+Can use any of these.
+
+
+# Model formula
+We know from species richness modelling that the negative binomial family was the best fit, with Site as random effect, so we'll start with that.
+
+```{r}
+abun_biogeo_form <- bf(No_Preds ~ scale(dCT) + scale(dGBR) + scale(Reef_100) + scale(Reef_1_Area) + (1|Site),
+                       family = negbinomial(link = "log"))
+```
+
+## Priors to be set
+```{r}
+get_prior(abun_biogeo_form, data = predsum)
+```
+
+
+# Summary statistics
+```{r}
+predsum |>
+  summarise(mean = mean(No_Preds),
+            median = median(No_Preds),
+            sd = sd(No_Preds),
+            var = var(No_Preds),
+            min = min(No_Preds),
+            max = max(No_Preds),
+            n_zeros = sum(No_Preds == 0),
+            prop_zeros = mean(No_Preds == 0),
+            n = n())
+```
+
+
+# Set priors
+```{r}
+abun_biogeo_priors <-
+  prior(normal(1, 2), class = 'Intercept') +
+  prior(normal(0, 0.25), class = 'b') +
+  prior(gamma(2, 0.1), class = "shape")
+```
+
+
+# Prior-only model
+```{r}
+abun_biogeo_model_priorsonly <-
+  brm(abun_biogeo_form,
+      data = predsum,
+      prior = abun_biogeo_priors,
+      sample_prior = 'only',
+      chains = 3,
+      cores = 3,
+      iter = 5000,
+      warmup = 1000,
+      thin = 4,
+      seed = 1234,
+      silent = 0,
+      refresh = 0,
+      backend = "cmdstanr")
+```
+
+## Check how wide priors are
+```{r}
+abun_biogeo_model_priorsonly |> conditional_effects() |> plot(points = TRUE, ask = FALSE)
+```
+
+
+# Fit with data
+```{r}
+abun_biogeo_model <- abun_biogeo_model_priorsonly |>
+  update(sample_prior = "yes", cores = 3, seed = 1234,
+         control = list(adapt_delta = 0.99, max_treedepth = 20), refresh = 0)
+```
+
+## Check influence of priors
+```{r}
+abun_biogeo_model |> SUYR_prior_and_posterior()
+```
+
+
+# Model validation
+
+## DHARMa residuals
+```{r}
+resids <- make_brms_dharma_res(abun_biogeo_model, integerResponse = TRUE)
+plotQQunif(resids)
+testUniformity(resids)
+plotResiduals(resids, form = factor(rep(1, nrow(predsum))))
+plotResiduals(resids, quantreg = TRUE)
+testDispersion(resids)
+testZeroInflation(resids)
+```
+
+Residuals look good.
+
+## Chain checks
+```{r}
+# Trace plots
+abun_biogeo_model |> plot(ask = FALSE)
+# Autocorrelation
+mcmc_plot(abun_biogeo_model, type = 'acf_bar')
+# Rhat - how well the chains converged
+mcmc_plot(abun_biogeo_model, type = 'rhat_hist')
+# Percentage effectives - needs to be greater than 0.5
+mcmc_plot(abun_biogeo_model, type = 'neff_hist')
+```
+
+## PP checks
+```{r}
+# Log scale (log1p because of the zeros)
+pred <- posterior_predict(abun_biogeo_model)
+ppc_dens_overlay(y = log1p(predsum$No_Preds), yrep = log1p(pred[1:200,]))
+```
+y = the observed data  
+yrep = the predictive (posterior) distribution
+
+
+# Model investigation
+
+## Conditional effects
+```{r}
+abun_biogeo_model |> conditional_effects() |> plot(ask = FALSE, points = FALSE)
+```
+
+## Summary table
+```{r}
+fixef_table(abun_biogeo_model)
+```
+
+
+# Save
+```{r}
+save(abun_biogeo_model, file = here::here("data/Rdata/abun_biogeo_model.Rda"))
+```

@@ -1,0 +1,253 @@
+---
+title: "Predator species richness modelling"
+author: "Ben Cresswell"
+date: today
+date-format: "DD/MM/YYYY"
+execute:
+  warning: false
+  message: false
+---
+
+
+```{r}
+#| label: setup
+#| include: false
+source(here::here("code/packages.R"))
+source(here::here("code/extras.R"))
+source(here::here("code/helper_functions.R"))
+load(here::here("data/Rdata/tid_sr_obs.Rda"))
+```
+
+
+Observed species richness per transect (`ObsRich`) is built in `code/wrangling/diw_rawdata.R`. No need for rarefaction when analysing at transect scale.
+
+# Checks
+
+## Histogram/distribution
+```{r}
+tid_sr_obs |>
+  ggplot() +
+  geom_histogram(aes(x=ObsRich), binwidth = 1, color="black", fill="grey") +
+  geom_rug(aes(x=ObsRich)) +
+  scale_x_continuous("No. of spp")
+```
+
+
+## Summary statistics
+```{r}
+tid_sr_obs |>
+  summarise(mean = mean(ObsRich),
+            median = median(ObsRich),
+            sd = sd(ObsRich),
+            var = var(ObsRich),
+            min = min(ObsRich),
+            max = max(ObsRich),
+            n_zeros = sum(ObsRich == 0),
+            prop_zeros = mean(ObsRich == 0),
+            n = n())
+```
+
+Large number of zeros - consider zero-inflated model
+
+
+# Zero-inflated negative binomial
+
+Response is ObsRich, tested against our 4 spatial/biogeographic predictors
+
+```{r}
+srOBS_TID_biogeo_form <- bf(ObsRich ~ scale(dCT) + scale(dGBR) + scale(Reef_100) + scale(Reef_1_Area) + (1|Site),
+                            family = zero_inflated_negbinomial(), zi ~ 1)
+```
+
+## What priors do we need?
+```{r}
+get_prior(srOBS_TID_biogeo_form, data = tid_sr_obs)
+```
+
+## Weakly informative priors
+```{r}
+srOBS_TID_biogeo_priors <-
+  prior(student_t(3, 0.5, 1), class = 'Intercept') +
+  prior(normal(0, 0.2), class = 'b') +
+  prior(gamma(2, 0.1), class = "shape")
+```
+
+## Prior-only model
+```{r}
+srOBS_TID_mod_prioronly <- brm(formula = srOBS_TID_biogeo_form,
+                               data = tid_sr_obs,
+                               prior = srOBS_TID_biogeo_priors,
+                               sample_prior = 'only',
+                               chains = 3,
+                               cores = 3,
+                               iter = 5000,
+                               warmup = 1000,
+                               thin = 4,
+                               seed = 1234,
+                               silent = 0,
+                               refresh = 0,
+                               backend = "cmdstanr")
+```
+
+## Check priors are appropriate (not too wide, not too narrow)
+```{r}
+srOBS_TID_mod_prioronly |> conditional_effects() |> plot(points = TRUE, ask = FALSE)
+```
+
+## Include data
+```{r}
+srOBS_TID_biogeo_mod <- srOBS_TID_mod_prioronly |>
+  update(sample_prior = 'yes', seed = 1234, control = list(adapt_delta = 0.99, max_treedepth = 20), refresh = 0)
+```
+
+## Check prior - posterior influence
+```{r}
+srOBS_TID_biogeo_mod |> SUYR_prior_and_posterior()
+```
+
+
+# Is the ZI term necessary? Negative binomial
+```{r}
+srOBS_TID_nb_form <- bf(ObsRich ~ scale(dCT) + scale(dGBR) + scale(Reef_100) + scale(Reef_1_Area) + (1|Site),
+                        family = negbinomial())
+```
+
+```{r}
+srOBS_TID_nb_mod <- brm(
+  formula = srOBS_TID_nb_form,
+  data = tid_sr_obs,
+  prior = srOBS_TID_biogeo_priors,
+  save_pars = save_pars(all = TRUE),
+  chains = 3, cores = 3,
+  iter = 5000, warmup = 1000, thin = 4,
+  seed = 1234,
+  control = list(adapt_delta = 0.99, max_treedepth = 20),
+  refresh = 0,
+  backend = "cmdstanr"
+)
+```
+
+# Also check Poisson
+```{r}
+srOBS_TID_poiss_mod <- srOBS_TID_nb_mod |> update(family = poisson())
+```
+
+## LOO checks
+```{r}
+loo_zinb  <- brms::loo(srOBS_TID_biogeo_mod)
+loo_nb    <- brms::loo(srOBS_TID_nb_mod)
+loo_poiss <- brms::loo(srOBS_TID_poiss_mod)
+
+loo::loo_compare(loo_zinb, loo_nb, loo_poiss)
+```
+
+NB and ZINB have almost identical coefficient estimates, but the simpler NB-only model has a better score and is more parsimonious, so will use this distribution moving forward.
+
+Notes:  
+ELPD = expected log predictive density  
+elpd_diff = difference in ELPD between model in question and best model in group, hence best model always gets elpd_diff = 0  
+If elpd_diff < ~1 × se_diff → models indistinguishable  
+Pick the simpler one
+
+
+# Is the RE structure appropriate? Site nested within reef
+```{r}
+srOBS_TID_nb_form2 <- bf(ObsRich ~ scale(dCT) + scale(dGBR) + scale(Reef_100) + scale(Reef_1_Area) + (1|Reef_1/Site),
+                         family = negbinomial())
+```
+
+```{r}
+srOBS_TID_nb_mod2 <- brm(formula = srOBS_TID_nb_form2,
+                         data = tid_sr_obs,
+                         prior = srOBS_TID_biogeo_priors,
+                         chains = 3,
+                         cores = 3,
+                         iter = 5000,
+                         warmup = 1000,
+                         thin = 4,
+                         seed = 1234,
+                         silent = 0,
+                         refresh = 0,
+                         control = list(adapt_delta = 0.99, max_treedepth = 20),
+                         backend = "cmdstanr")
+```
+
+```{r}
+loo_nb2 <- brms::loo(srOBS_TID_nb_mod2)
+
+loo::loo_compare(loo_nb, loo_nb2)
+```
+
+The simpler RE structure (site only) is preferred based on LOO scores, so will retain this structure.
+RE wise, this fits with the biological narrative:
+
+Broad biogeographic context is weak  
+Patch-scale processes dominate  
+Reef size matters, but not because reefs differ in baseline richness per se
+
+
+# Final model
+```{r}
+sr_biogeo_mod_final <- srOBS_TID_nb_mod
+```
+
+## Chain diagnostics
+```{r chain-checks}
+## Trace plots
+sr_biogeo_mod_final$fit |> stan_trace()
+## Autocorrelation
+sr_biogeo_mod_final$fit |> stan_ac()
+## rhat
+sr_biogeo_mod_final$fit |> stan_rhat()
+## Sampling
+sr_biogeo_mod_final$fit |> stan_ess()
+```
+
+## Residuals
+```{r}
+resids <- make_brms_dharma_res(sr_biogeo_mod_final, integerResponse = FALSE)
+testUniformity(resids)
+plotResiduals(resids, form = factor(rep(1, nrow(tid_sr_obs))))
+plotResiduals(resids, quantreg = TRUE)
+testDispersion(resids)
+testZeroInflation(resids)
+```
+
+Residuals look ok
+
+## PP checks
+```{r}
+# Discrete count data
+pp_check(sr_biogeo_mod_final, type = "bars", ndraws = 50)
+pp_check(sr_biogeo_mod_final, type = "ecdf_overlay", ndraws = 200)
+pp_check(sr_biogeo_mod_final, type = "rootogram", ndraws = 200)
+```
+
+## Conditional effects
+```{r}
+sr_biogeo_mod_final |> conditional_effects() |> plot(points = TRUE, ask = FALSE)
+```
+
+## Summary table and R2
+```{r}
+fixef_table(sr_biogeo_mod_final)
+VarCorr(sr_biogeo_mod_final)
+bayes_R2(sr_biogeo_mod_final)
+```
+
+
+# Save
+```{r}
+save(sr_biogeo_mod_final, file = here::here("data/Rdata/sr_biogeo_model.Rda"))
+```
+
+
+# Description
+
+## Methods
+
+Species richness per transect was modelled using Bayesian negative binomial mixed-effects models, with site included as a random intercept. We compared negative binomial and zero-inflated negative binomial formulations using PSIS-LOO cross-validation and retained the simpler negative binomial model, as predictive performance was statistically indistinguishable. We also evaluated random-effects structures using the same cross-validation process. Models including a nested reef-site random effect did not improve predictive performance relative to a site-only random intercept and were therefore excluded in favour of the more parsimonious structure.
+
+## Results
+
+Predator species richness showed no evidence of association with distance to the Coral Triangle, distance to the Great Barrier Reef, or local reef density. In contrast, reef area was consistently negatively associated with richness, with smaller reefs supporting higher numbers of predator species per transect.

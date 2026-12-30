@@ -1,0 +1,88 @@
+---
+title: "Combined plot (effect size and trend) for species richness"
+author: "Ben Cresswell"
+date: today
+date-format: "DD/MM/YYYY"
+execute:
+  warning: false
+  message: false
+---
+
+
+```{r}
+#| label: setup
+#| include: false
+source(here::here("code/packages.R"))
+source(here::here("code/extras.R"))
+source(here::here("code/helper_functions.R"))
+source(here::here("code/figure_functions.R"))
+load(here::here("data/Rdata/tid_sr_obs.Rda"))
+load(here::here("data/Rdata/sr_biogeo_model.Rda"))
+```
+
+
+# Summary table
+```{r}
+fixef_table(sr_biogeo_mod_final)
+```
+
+
+# Bayes factors
+```{r}
+hypothesis(sr_biogeo_mod_final,
+           c("scaledCT < 0", "scaledCT > 0",
+             "scaledGBR < 0", "scaledGBR > 0",
+             "scaleReef_1_Area < 0", "scaleReef_1_Area > 0",
+             "scaleReef_100 < 0", "scaleReef_100 > 0"))
+```
+
+Jeffreys scale: BF 1-3 barely worth mentioning, 3-10 substantial, 10-30 strong, 30-100 very strong, > 100 decisive evidence.
+
+
+# Effect size densities
+```{r fig.width=42/25.4, fig.height=84/25.4}
+sr_densities <- list(
+  effect_density_panel(sr_biogeo_mod_final, "dGBR", dGBR_pal, "GBR dist\n(km)", "P =\n0.69"),
+  effect_density_panel(sr_biogeo_mod_final, "dCT", dCT_pal, "CT dist\n(km)", "P =\n0.59"),
+  effect_density_panel(sr_biogeo_mod_final, "Reef_1_Area", Reef_1_Area_pal, "Reef size\n(kha)", "P =\n0.99"),
+  effect_density_panel(sr_biogeo_mod_final, "Reef_100", Reef_100_pal, "Reef w/in\n100km (kha)", "P =\n0.87",
+                       bottom = TRUE)
+)
+
+wrap_plots(sr_densities, ncol = 1)
+```
+
+
+# Trends
+```{r fig.width=50/25.4, fig.height=100/25.4}
+sr_trend <- function(var, colour, ...) {
+  trend_panel(sr_biogeo_mod_final, tid_sr_obs, var, colour,
+              ylim = c(0, 5), ybreaks = c(0, 2, 4), ...)
+}
+
+sr_trends <- list(
+  sr_trend("dGBR", "#999933"),
+  sr_trend("dCT", "#44aa99"),
+  sr_trend("Reef_1_Area", "#aa4499"),
+  sr_trend("Reef_100", "#332288", bottom = TRUE)
+)
+
+wrap_plots(sr_trends, ncol = 1)
+```
+
+
+# Combined figure
+```{r fig.width=130/25.4, fig.height=80/25.4}
+scaled_sr_TID_fig_final <-
+  combine_effect_figure(sr_densities, sr_trends,
+                        expression("Sp richness (150m"^{-2}*")"))
+
+scaled_sr_TID_fig_final
+```
+
+```{r}
+ggsave(filename = here::here("output/scaled_sr_TID_fig_final.pdf"), plot = scaled_sr_TID_fig_final,
+       height = 80, width = 142, units = "mm", dpi = 300, device = cairo_pdf)
+ggsave(filename = here::here("output/sr_OBS_TID_fig_final.png"), plot = scaled_sr_TID_fig_final,
+       height = 80, width = 130, units = "mm", dpi = 300)
+```

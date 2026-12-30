@@ -1,43 +1,21 @@
-## Packages required 
+## Packages shared across scripts
+# Script-specific packages (boral, mapping) are loaded in the scripts that need them
 
-### Wrangling
-library(hms)
-library(data.io)
-library(sourceRmd)
-library(shoRtcut)
+# Wrangling
 library(readxl)
-library(plotrix)    # for SEM calc 
-library(lubridate)  # dates
-library(vegan)
 library(magrittr)
 library(tidyverse)
-library(iNEXT)      # wrangling diversity asymptotes
 
 # Plotting
 library(grid)
-library(ggokabeito)
 library(patchwork)
-library(sjPlot)
-library(ggpubr)
-library(cowplot)
 
-### Modeling
-library(glmmTMB)
-library(mvabund)
-library(effects)   #for partial effects plots
-library(modelr)
-library(mgcv)
-library(brms)       #for fitting models in STAN
-library(rstan)
-library(coda)       #for diagnostics
-library(bayesplot)  #for diagnostics
-library(emmeans)    #for marginal means etc
-library(broom)      #for tidying outputs
-library(broom.mixed)
-library(DHARMa)     #for residual diagnostics
-library(MuMIn)
-library(tidybayes)  #for more tidying outputs
-library(ggeffects)  #for partial plots
-
-
-
+# Modelling
+library(brms)        # for fitting models in Stan (requires cmdstanr + CmdStan)
+library(rstan)       # for chain diagnostics
+library(bayesplot)
+library(posterior)   # for summarise_draws
+library(emmeans)     # for marginal means
+library(DHARMa)      # for residual diagnostics
+library(modelr)      # for seq_range
+library(tidybayes)

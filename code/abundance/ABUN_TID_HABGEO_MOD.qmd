@@ -1,0 +1,289 @@
+---
+title: "Abundance ~ Reef_1_Area * Benthic Complexity"
+author: "Ben Cresswell"
+date: today
+date-format: "DD/MM/YYYY"
+execute:
+  warning: false
+  message: false
+---
+
+
+```{r}
+#| label: setup
+#| include: false
+source(here::here("code/packages.R"))
+source(here::here("code/extras.R"))
+source(here::here("code/helper_functions.R"))
+load(here::here("data/Rdata/predsum.Rdata"))
+```
+
+
+```{r}
+glimpse(predsum)
+```
+
+
+We know a negbinom distribution was needed for the main biogeo model:
+```{r}
+abun_habgeo_form <- bf(No_Preds ~ scale(Benthic_Complexity) * scale(Reef_1_Area) + (1|Site), family = negbinomial(link = "log"))
+```
+
+Priors
+```{r}
+get_prior(abun_habgeo_form, data = predsum)
+```
+
+# Set priors
+```{r}
+abun_habgeo_priors <-
+  prior(normal(1.2, 2), class = "Intercept") +   # wide, centred near log(mean)
+  prior(normal(0, 0.25), class = "b") +          # modest effects
+  prior(gamma(2, 2), class = "shape")            # avoids tiny shape
+```
+
+
+# Prior-only model
+```{r}
+abun_habgeo_modpriorsonly <- brm(formula = abun_habgeo_form,
+                                 data = predsum,
+                                 prior = abun_habgeo_priors,
+                                 sample_prior = 'only',
+                                 chains = 3,
+                                 cores = 3,
+                                 iter = 5000,
+                                 warmup = 1000,
+                                 thin = 4,
+                                 silent = 0,
+                                 refresh = 0,
+                                 backend = "cmdstanr")
+```
+
+## Check
+```{r}
+abun_habgeo_modpriorsonly |> conditional_effects() |> plot(points = TRUE, ask = FALSE)
+```
+
+
+# Priors look good - include data
+```{r}
+abun_habgeo_mod <- abun_habgeo_modpriorsonly |>
+  update(sample_prior = 'yes', seed = 1234, control = list(adapt_delta = 0.99, max_treedepth = 20), refresh = 0)
+```
+
+
+# Chain diagnostics
+```{r chain-check-mod}
+abun_habgeo_mod$fit |> stan_trace()
+## Autocorrelation
+abun_habgeo_mod$fit |> stan_ac()
+## rhat
+abun_habgeo_mod$fit |> stan_rhat()
+## Effectiveness of sampling
+abun_habgeo_mod$fit |> stan_ess()
+```
+
+
+# Residuals
+```{r}
+resids <- make_brms_dharma_res(abun_habgeo_mod, integerResponse = FALSE)
+testUniformity(resids)
+plotResiduals(resids, form = factor(rep(1, nrow(predsum))))
+plotResiduals(resids, quantreg = FALSE)
+testDispersion(resids)
+```
+
+Residuals look ok
+
+## PP checks
+```{r}
+pp_check(abun_habgeo_mod, ndraws = 250)
+pp_check(abun_habgeo_mod, type = "rootogram", ndraws = 100)
+pp_check(abun_habgeo_mod, type = "bars", ndraws = 100)
+
+# Logged
+pred <- posterior_predict(abun_habgeo_mod)
+ppc_dens_overlay(y = log1p(predsum$No_Preds), yrep = log1p(pred[1:200,]))
+```
+Looking fine
+
+
+# ZINB check and compare with loo
+```{r}
+abun_habgeo_zi_form <- bf(
+  No_Preds ~ scale(Reef_1_Area) * scale(Benthic_Complexity) + (1 | Site),
+  family = zero_inflated_negbinomial(link = "log"),
+  zi ~ 1
+)
+
+abun_habgeo_zi_mod <- abun_habgeo_mod |> update(formula = abun_habgeo_zi_form)
+
+loo::loo_compare(brms::loo(abun_habgeo_mod), brms::loo(abun_habgeo_zi_mod))
+```
+
+ZI worse, so will take abun_habgeo_mod forward
+
+```{r}
+save(abun_habgeo_mod, file = here::here("data/Rdata/abun_habgeo_mod.Rdata"))
+```
+
+
+# Conditional effects
+```{r}
+abun_habgeo_mod |> conditional_effects() |> plot(points = FALSE, ask = FALSE)
+```
+
+
+## Summary table
+```{r}
+fixef_table(abun_habgeo_mod)
+```
+
+
+There is a significant interaction here, so we need to pick this apart a bit
+
+# Upper and lower percentiles (20th and 80th)
+```{r}
+q_area  <- quantile(predsum$Reef_1_Area, probs = c(0.2, 0.8), na.rm = TRUE)
+q_benth <- quantile(predsum$Benthic_Complexity, probs = c(0.2, 0.8), na.rm = TRUE)
+```
+
+
+```{r fig.height=70/26.5, fig.width=110/25.4}
+newdat_A <- with(predsum, list(
+  Reef_1_Area = q_area,
+  Benthic_Complexity = seq_range(Benthic_Complexity, n = 100)
+))
+
+abun_habgeo_p1 <-
+  abun_habgeo_mod |>
+  emmeans(~ Benthic_Complexity * Reef_1_Area, at = newdat_A, epred = TRUE) |>
+  gather_emmeans_draws() |>
+  as_tibble() |>
+  mutate(Reef_1_Area = as_factor(Reef_1_Area)) |>
+  ggplot(aes(x = Benthic_Complexity, y = .value, colour = Reef_1_Area)) +
+  geom_line(aes(group = interaction(.draw, Reef_1_Area)), alpha = 0.08) +
+  stat_lineribbon(aes(fill = Reef_1_Area), colour = "black",
+                  point_interval = "median_hdci", linewidth = 0.5, .width = 0.0001) +
+  theme_bjc() +
+  scale_color_manual(name = "Reef size (kha)", values = Reef_1_Area_pal) +
+  scale_fill_manual(name = "Reef size (kha)", values = Reef_1_Area_pal) +
+  scale_y_continuous(name = expression("Predicted predator\nabundance (n 150m"^{-2}*")"),
+                     limits = c(0, 25)) +
+  scale_x_continuous("Benthic complexity score", limits = c(0, 5)) +
+  theme(axis.title.y = element_text(colour = "black", size = 7),
+        axis.text.y = element_text(colour = "black", size = 7),
+        axis.title.x = element_text(colour = "black", size = 7),
+        axis.text.x = element_text(colour = "black", size = 7),
+        plot.background = element_rect(fill = "transparent", colour = "black"),
+        legend.position = "inside",
+        legend.position.inside = c(0.65, 0.75),
+        legend.direction = "horizontal",
+        legend.background = element_rect(fill = "white", colour = "black"),
+        legend.text = element_text(colour = "black", size = 7),
+        legend.title = element_text(colour = "black", size = 7),
+        legend.title.position = "top",
+        plot.margin = margin(t = 2, r = 2, b = 2, l = 4, unit = "mm"))
+
+abun_habgeo_p1
+```
+
+
+```{r fig.height=70/26.5, fig.width=110/25.4}
+newdat_B <- with(predsum, list(
+  Benthic_Complexity = q_benth,
+  Reef_1_Area = seq_range(Reef_1_Area, n = 100)
+))
+
+abun_habgeo_p2 <-
+  abun_habgeo_mod |>
+  emmeans(~ Benthic_Complexity * Reef_1_Area, at = newdat_B, epred = TRUE) |>
+  gather_emmeans_draws() |>
+  as_tibble() |>
+  mutate(Benthic_Complexity = as_factor(Benthic_Complexity)) |>
+  ggplot(aes(x = Reef_1_Area, y = .value, colour = Benthic_Complexity)) +
+  geom_line(aes(group = interaction(.draw, Benthic_Complexity)), alpha = 0.08) +
+  stat_lineribbon(aes(fill = Benthic_Complexity), colour = "black",
+                  point_interval = "median_hdci", linewidth = 0.5, .width = 0.0001) +
+  theme_bjc() +
+  scale_color_manual(values = hab_pal, name = "Benthic compl.") +
+  scale_fill_manual(values = hab_pal, name = "Benthic compl.") +
+  scale_y_continuous(name = expression("Predicted predator\nabundance (n 150m"^{-2}*")"),
+                     limits = c(0, 25)) +
+  scale_x_continuous("Reef size (kha)") +
+  theme(axis.title.y = element_blank(),
+        axis.text.y = element_text(colour = "black", size = 7),
+        axis.title.x = element_text(colour = "black", size = 7),
+        axis.text.x = element_text(colour = "black", size = 7),
+        plot.background = element_rect(fill = "transparent", colour = "black"),
+        legend.position = "inside",
+        legend.position.inside = c(0.65, 0.75),
+        legend.direction = "horizontal",
+        legend.background = element_rect(fill = "white", colour = "black"),
+        legend.text = element_text(colour = "black", size = 7),
+        legend.title = element_text(colour = "black", size = 7),
+        legend.title.position = "top",
+        plot.margin = margin(t = 2, r = 2, b = 2, l = 4, unit = "mm"))
+
+abun_habgeo_p2
+```
+
+
+# Combine
+```{r fig.height=52/26.5, fig.width=170/25.4}
+abun_habgeo_fig <- abun_habgeo_p1 + abun_habgeo_p2
+abun_habgeo_fig
+```
+
+```{r}
+ggsave(filename = here::here("output/abun_habgeo_fig.pdf"), plot = abun_habgeo_fig, height = 52, width = 170, device = cairo_pdf, units = "mm", dpi = 300)
+ggsave(filename = here::here("output/abun_habgeo_fig.png"), plot = abun_habgeo_fig, height = 52, width = 170, units = "mm", dpi = 300)
+```
+
+
+# Heatmap
+
+```{r fig.height=100/26.5, fig.width=130/25.4}
+# Prediction grid (stay within observed range to avoid extrapolation)
+reef_seq  <- seq(quantile(predsum$Reef_1_Area, 0.05, na.rm=TRUE),
+                 quantile(predsum$Reef_1_Area, 0.95, na.rm=TRUE),
+                 length.out = 120)
+
+benth_seq <- seq(quantile(predsum$Benthic_Complexity, 0.01, na.rm=TRUE),
+                 quantile(predsum$Benthic_Complexity, 0.99, na.rm=TRUE),
+                 length.out = 120)
+
+grid <- tidyr::crossing(
+  Reef_1_Area = reef_seq,
+  Benthic_Complexity = benth_seq
+)
+
+abun_ep_summ <- abun_habgeo_mod |>
+  epred_draws(newdata = grid, re_formula = NA, ndraws = 800, seed = 1234) |>
+  group_by(Reef_1_Area, Benthic_Complexity) |>
+  median_hdci(.epred, .width = 0.9) |>
+  ungroup()
+
+abun_habgeo_heatmap <-
+  ggplot(abun_ep_summ, aes(x = Reef_1_Area, y = Benthic_Complexity, fill = .epred)) +
+  geom_raster(interpolate = TRUE) +
+  geom_contour(aes(z = .epred), breaks = c(1, 2, 3, 4, 5, 6), alpha = 0.5, colour = "grey20") +
+  scale_y_continuous(expand = c(0,0)) +
+  scale_x_continuous() +
+  scale_fill_viridis_c(option = "cividis", name = expression("Predicted abundance 150m"^{-2}*"")) +
+  labs(x = "Reef area (kha)", y = "Benthic complexity score") +
+  theme_bjc() +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.65, 0.75),
+        legend.direction = "horizontal",
+        legend.background = element_rect(fill = "white", colour = "black"),
+        legend.text = element_text(colour = "black", size = 7),
+        legend.title = element_text(colour = "black", size = 7))
+
+abun_habgeo_heatmap
+```
+
+```{r}
+ggsave(filename = here::here("output/abun_habgeo_heatmap.pdf"), plot = abun_habgeo_heatmap, height = 100, width = 130, device = cairo_pdf, units = "mm", dpi = 300)
+ggsave(filename = here::here("output/abun_habgeo_heatmap.png"), plot = abun_habgeo_heatmap, height = 100, width = 130, units = "mm", dpi = 300)
+```

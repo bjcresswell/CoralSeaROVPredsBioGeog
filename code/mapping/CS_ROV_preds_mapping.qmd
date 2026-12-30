@@ -1,0 +1,80 @@
+---
+title: "Mapping CSMP Overview"
+author: "Ben Cresswell"
+date: today
+date-format: "DD/MM/YYYY"
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+
+```{r}
+#| label: setup
+#| include: false
+source(here::here("code/packages.R"))
+source(here::here("code/extras.R"))
+library(sf)
+library(ggspatial) # for annotation_scale
+source(here::here("code/mapping/make_globe.R"))
+```
+
+
+# Data
+
+```{r}
+# Coastline
+aus <- map_data("world") %>%
+  filter(region == 'Australia')
+
+# Reef labels
+reef_labels <- read_csv(here::here("data/reef_locs.csv"))
+
+# Town labels
+town_labels <-
+  tibble(Town = c("Cairns", "Townsville"),
+         Lat = c(-16.93, -19.29),
+         Long = c(145.77, 146.77))
+
+# Coral Sea and GBR shapefiles (each .shp needs its .shx alongside)
+shape <- function(file) read_sf(here::here("data/3dgbr_geomorph/shape", file))
+cs_dryreef <- shape("coralsea_dryreef.shp")
+cs_cays <- shape("coralsea_cay.shp")
+gbr_feats <- shape("gbr_features.shp")
+```
+
+
+# Study map
+
+```{r fig.width=160/25.4, fig.height=160/25.4}
+reef_map <-
+  aus %>%
+  ggplot() +
+  geom_sf(data = gbr_feats, fill = 'grey60', colour = "transparent", size = .001) +
+  geom_polygon(aes(x = long, y = lat, group = group), fill = "grey40", colour = 'black', linewidth = 0.3) +
+  geom_sf(data = cs_dryreef, fill = 'gray60', size = 0.1) +
+  geom_sf(data = cs_cays, fill = 'black', colour = 'black', size = 0.1) +
+  geom_segment(data = reef_labels, mapping = aes(x = Site_long, xend = Label_long, y = Site_lat, yend = Label_lat)) +
+  geom_point(data = reef_labels, mapping = aes(x = Label_long, y = Label_lat, group = Region, fill = Region, shape = Region), size = 6) +
+  geom_text(data = reef_labels, mapping = aes(x = Label_long, y = Label_lat, label = Abbr, group = Region), family = "Arial", size = 3) +
+  geom_text(data = town_labels, mapping = aes(x = Long, y = Lat, label = Town), colour = "white", vjust = -0.1, hjust = 1.2) +
+  geom_point(data = town_labels, mapping = aes(x = Long, y = Lat), pch = 21, fill = "red", colour = "black", size = 3, stroke = 1) +
+  scale_shape_manual(values = c(21,22,23,24)) +
+  coord_sf(ylim = c(-23, -9.5), xlim = c(143, 157)) +
+  annotation_custom(ggplotGrob(globe), xmin = 143, xmax = 147, ymin = -24, ymax = -19) +
+  annotation_scale(text_cex = 1, pad_x = unit(6, "cm"), pad_y = unit(13, "cm")) +
+  cowplot::draw_image(here::here("data/North_Pointer.jpg"), x = 156, y = -11, scale = 1.6, hjust = 0.5) +
+  geom_rect(aes(xmin = 144.9, xmax = 145.3, ymin = -21.45, ymax = -21), linewidth = 0.01, color = "red", fill = NA) +
+  guides(fill = "none", shape = "none") +
+  scale_x_continuous(name = "Longitude") +
+  scale_y_continuous(name = "Latitude") +
+  theme_bjc()
+
+reef_map
+```
+
+```{r}
+ggsave(filename = here::here("output/Ecog_MS_Fig1.pdf"), plot = reef_map, height = 160, width = 160,
+       device = cairo_pdf, units = "mm", dpi = 300)
+```

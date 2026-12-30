@@ -1,11 +1,51 @@
 # Biogeographic and spatial drivers of predatory fish assemblages on isolated seamount reefs in the Coral Sea
 
-This repository houses code for analysing changes in predatory fish communities with depth on a number of remote seamount reefs in the Coral Sea. Spatial scales are 1000km+ in latitude and 350km offshore/shelf gradient. Reef sizes vary from very large (Lihou/Tregrosse Reefs >23kha outer reef area) to relatively small (Bougainvill/Herald's Surprise <2kha outer reef area). Isolation levels also varied and a buffer measure used to quantify these. See the relevant scripts for more information.
+Code analysing how the abundance, species richness and composition of predatory fishes vary among remote Coral Sea reefs with:
 
-The data used in this project are taken from 538 ROV transects conducted on these reefs between in 2021 and 2023, ranging in depth from surface to 100m. 
+- **Biogeography:** distance to the Coral Triangle and to the Great Barrier Reef
+- **Isolation and size:** reef area within 100 km, and the area of the reef itself
+- **Habitat:** benthic complexity, and its interaction with reef size
 
-Note that raw data are housed in a repository (FigShare), currently referenced in wrangling code and this repo is currently in draft state. Upon finalisation of this analysis, data will be made public with a final DOI and the code updated (as @ 20240624)
+The data are 538 ROV transects from the outer slopes of 13 reefs (33 sites), surveyed between 2021 and 2023 from near the surface to 100 m. Depth patterns are analysed separately in [CoralSeaROVPredsDepth](https://github.com/bjcresswell/CoralSeaROVPredsDepth).
 
-### Contact
+## Running the analysis
 
-For further information about the project please contact [Ben Cresswell](benjamin.cresswell@jcu.edu.au).
+From the project root:
+
+```sh
+Rscript code/run_all.R
+```
+
+This wrangles the raw data, then renders each analysis in order. Rendered reports are written next to their source files and figures to `output/`. To run a single document, first run `code/wrangling/diw_rawdata.R`, then any model `_FIT` or `_HABGEO` script before the `_RESULTS` and `_FIGS` scripts that use it.
+
+| Folder | Contents |
+|---|---|
+| `code/wrangling` | Builds the analysis tables from the raw data |
+| `code/abundance` | Predator abundance models (`ABUN_*`) |
+| `code/species_rich` | Predator species richness models (`SR_*`) |
+| `code/composition` | Multivariate composition models (`boral`) |
+| `code/mapping` | Study area map |
+| `code/*.R` | Shared packages, plot theme and helper functions |
+
+## Requirements
+
+- R, with the packages listed in `code/packages.R` and at the top of the composition and mapping scripts, plus `here`, `quarto`, `HDInterval`, `loo`, `insight`, `cowplot` and `magick`
+- [CmdStan](https://mc-stan.org/cmdstanr/) (model fitting) and [JAGS](https://mcmc-jags.sourceforge.io/) (composition models)
+- Quarto, and a LaTeX installation for the PDF report
+
+## Data
+
+Data are not held in this repository; they will be archived on FigShare with a DOI on publication. The pipeline expects:
+
+```
+data/Rdata/fish_raw.Rdata        fish observations
+data/Rdata/rmetadata_raw.Rdata   transect metadata
+data/reef_biogeo.xlsx            reef-level biogeographic variables
+data/reef_locs.csv               reef label positions (map)
+data/North_Pointer.jpg           north arrow (map)
+data/3dgbr_geomorph/shape/       reef and shelf shapefiles (map)
+```
+
+## Contact
+
+For further information about the project please contact [Ben Cresswell](mailto:benjamin.cresswell@jcu.edu.au).

@@ -1,0 +1,72 @@
+---
+title: "Abundance modelling - results"
+author: "Ben Cresswell"
+date: today
+date-format: "DD/MM/YYYY"
+format:
+  pdf:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    colorlinks: true
+    fig-pos: "H"
+    fig-height: 5
+    fig-width: 8
+    pdf-engine: xelatex
+editor_options:
+  chunk_output_type: inline
+execute:
+  warning: false
+  message: false
+---
+
+
+```{r}
+#| label: setup
+#| include: false
+source(here::here("code/packages.R"))
+source(here::here("code/helper_functions.R"))
+load(here::here("data/Rdata/predsum.Rdata"))
+load(here::here("data/Rdata/abun_biogeo_model.Rda"))
+```
+
+
+# Conditional effects
+```{r}
+abun_biogeo_model |> conditional_effects() |> plot(ask = FALSE, points = FALSE)
+```
+
+# Summary table
+```{r}
+fixef_table(abun_biogeo_model)
+```
+
+Only Reef_1_Area has a clear effect, so only this predictor is carried forward.
+
+
+# Effect size: smallest vs largest reefs
+```{r}
+reef_range <- list(Reef_1_Area = range(predsum$Reef_1_Area))
+
+abun_reef_range <-
+  abun_biogeo_model |>
+  emmeans(~ Reef_1_Area, at = reef_range, tran = "log") |>
+  regrid(transform = "response")
+
+abun_reef_range
+```
+
+Over 4 predators per transect at the smallest reefs compared to less than 2 at the largest reefs, so a pretty big effect size.
+
+
+# Contrast ratio
+The double regrid gets the contrast on the ratio scale. Shown with 95% and 80% HPD intervals.
+
+```{r}
+abun_ratio <- abun_reef_range |> regrid(transform = "log")
+
+pairs(abun_ratio, type = "response", level = 0.95)
+pairs(abun_ratio, type = "response", level = 0.8)
+```
+
+3 times as many predators at the smallest reefs compared to the largest reefs (95% CI 1.12 - 6.26)
