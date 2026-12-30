@@ -10,7 +10,13 @@ The data are 538 ROV transects from the outer slopes of 13 reefs (33 sites), sur
 
 ## Running the analysis
 
-From the project root:
+From the project root, in the RStudio console:
+
+```r
+source("code/run_all.R")
+```
+
+or in a terminal with Quarto on the path (or `QUARTO_PATH` set):
 
 ```sh
 Rscript code/run_all.R
