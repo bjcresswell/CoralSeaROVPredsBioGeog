@@ -16,12 +16,16 @@ fixef_table <- function(mod, exponentiate = TRUE) {
     posterior::summarise_draws(
       median,
       HDInterval::hdi,
-      posterior::rhat, posterior::ess_bulk, posterior::ess_tail,
+      rhat = posterior::rhat,
+      ess_bulk = posterior::ess_bulk,
+      ess_tail = posterior::ess_tail,
       Pl = ~mean(.x < null),
       Pg = ~mean(.x > null)
     ) |>
     dplyr::as_tibble() |>
-    dplyr::mutate(dplyr::across(c(median, lower, upper), ~round(.x, 3)))
+    dplyr::mutate(dplyr::across(c(median, lower, upper), ~round(.x, 3)),
+                  # a null value only means something for the fixed effects
+                  dplyr::across(c(Pl, Pg), ~ifelse(startsWith(variable, "b_"), .x, NA)))
 }
 
 

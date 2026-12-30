@@ -35,9 +35,37 @@ This wrangles the raw data, then renders each analysis in order. Rendered report
 
 ## Requirements
 
-- R, with the packages listed in `code/packages.R` and at the top of the composition and mapping scripts, plus `here`, `quarto`, `HDInterval`, `loo`, `insight`, `cowplot` and `magick`
+- R 4.5, with package versions recorded in `renv.lock`
 - [CmdStan](https://mc-stan.org/cmdstanr/) (model fitting) and [JAGS](https://mcmc-jags.sourceforge.io/) (composition models)
 - Quarto, and a LaTeX installation for the PDF report
+
+To install the recorded package versions into a project library, so your own library is left alone:
+
+```r
+renv::activate()   # then restart R
+renv::restore()
+```
+
+## Data dictionary
+
+**Predators** are fish classed as piscivores or carnivores (by functional or trophic group), plus a set of predatory families and *Cheilinus undulatus*, with planktivores and cleaners removed. The exact rules are in `code/wrangling/diw_rawdata.R`.
+
+| Variable | Level | Definition | Units (observed range) |
+|---|---|---|---|
+| `T_ID` | transect | Transect identifier | |
+| `Site` | site | Survey site (33) | |
+| `Reef_1` | reef | Reef (13) | |
+| `Region` | reef | Far North, North, Central or South | |
+| `No_Preds` | transect | Number of predatory fish recorded | count (0–97) |
+| `ObsRich` | transect | Number of predator taxa recorded (not rarefied) | count (0–11) |
+| `dCT` | reef | Distance to the nearest edge of the Coral Triangle | km (25–1156) |
+| `dGBR` | reef | Distance to the nearest edge of the Great Barrier Reef | km (48–355) |
+| `Reef_1_Area` | reef | Outer reef slope area: reef perimeter × 100 m | km² (1.25–26.4) |
+| `Reef_100` | reef | Outer reef slope area of other reefs (including parts of the GBR) within 100 km, **plus 1** to aid modelling | km² (1–32.6) |
+| `Benthic_Complexity` | transect | Structural complexity score | 0–5 |
+| `Depth_m` | transect | Depth (analysed in the depth study) | m |
+
+The area columns in `reef_biogeo.xlsx` are labelled `kha` or similar, but the values are in km².
 
 ## Data
 

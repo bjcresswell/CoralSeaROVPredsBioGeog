@@ -34,6 +34,11 @@ source(here::here("code/extras.R"))
 source(here::here("code/helper_functions.R"))
 load(here::here("data/Rdata/predsum.Rdata"))
 load(here::here("data/Rdata/rmetadata.Rdata"))
+
+# Fitted models are cached here and only refitted if model, priors or data change.
+# NB changes to sampler settings alone do not trigger a refit: delete the file.
+dir.create(here::here("models"), recursive = TRUE, showWarnings = FALSE)
+model_file <- function(name) here::here("models", name)
 ```
 
 
@@ -47,7 +52,7 @@ predsum |> glimpse()
 
 ## North-South variables
 **Site_lat**          cont var - distance from equator in ° latitude  
-**dCT**               cont var - distance from center of Coral Triangle in km  
+**dCT**               cont var - distance to the nearest edge of the Coral Triangle in km  
 **Region**            4 factor cat var - Far North, North, Central, South. Could be used if cont vars don't work
 
 ## East-West variables
@@ -55,9 +60,9 @@ predsum |> glimpse()
 **dGBR**              cont var - distance from GBR shelf in km. More usable.
 
 ## Habitat patch isolation variables
-**Reef_1_Area**       cont var - size of reef in kHa  
+**Reef_1_Area**       cont var - outer reef slope area of the reef in km²  
 **Reef_Size**         categorical version of Reef_1_Area, split into 3 levels  
-**Reef_100**          cont var - amount of reef area within 100km in kHa
+**Reef_100**          cont var - outer reef slope area within 100 km in km², plus 1
 
 
 # Co-linearity of the NSEW predictors
@@ -88,6 +93,23 @@ rmetadata |>
 ```
 
 Can use any of these.
+
+
+## Co-linearity among the four model predictors
+All four vary only among reefs, so this is calculated across reefs rather than sites or transects.
+
+```{r}
+reef_preds <- predsum |>
+  distinct(Reef_1, dCT, dGBR, Reef_100, Reef_1_Area) |>
+  select(-Reef_1)
+
+abun_cor <- cor(reef_preds)
+abun_vif <- diag(solve(abun_cor))
+
+nrow(reef_preds)
+knitr::kable(abun_cor, digits = 2)
+knitr::kable(data.frame(VIF = abun_vif), digits = 2)
+```
 
 
 # Model formula
@@ -121,9 +143,12 @@ predsum |>
 
 # Set priors
 ```{r}
-abun_biogeo_priors <-
+# Intercept and slope priors are kept separate as Poisson has no shape parameter
+abun_coef_priors <-
   prior(normal(1, 2), class = 'Intercept') +
-  prior(normal(0, 0.25), class = 'b') +
+  prior(normal(0, 0.25), class = 'b')
+
+abun_biogeo_priors <- abun_coef_priors +
   prior(gamma(2, 0.1), class = "shape")
 ```
 
@@ -143,7 +168,10 @@ abun_biogeo_model_priorsonly <-
       seed = 1234,
       silent = 0,
       refresh = 0,
-      backend = "cmdstanr")
+      backend = "cmdstanr",
+      save_pars = save_pars(all = TRUE),
+      file = model_file("abun_nb_prioronly"),
+      file_refit = "on_change")
 ```
 
 ## Check how wide priors are
@@ -156,7 +184,9 @@ abun_biogeo_model_priorsonly |> conditional_effects() |> plot(points = TRUE, ask
 ```{r}
 abun_biogeo_model <- abun_biogeo_model_priorsonly |>
   update(sample_prior = "yes", cores = 3, seed = 1234,
-         control = list(adapt_delta = 0.99, max_treedepth = 20), refresh = 0)
+         control = list(adapt_delta = 0.99, max_treedepth = 20), refresh = 0,
+         save_pars = save_pars(all = TRUE),
+         file = model_file("abun_nb"), file_refit = "on_change")
 ```
 
 ## Check influence of priors
@@ -197,6 +227,10 @@ mcmc_plot(abun_biogeo_model, type = 'neff_hist')
 # Log scale (log1p because of the zeros)
 pred <- posterior_predict(abun_biogeo_model)
 ppc_dens_overlay(y = log1p(predsum$No_Preds), yrep = log1p(pred[1:200,]))
+
+# Discrete count checks
+pp_check(abun_biogeo_model, type = "bars", ndraws = 50)
+pp_check(abun_biogeo_model, type = "rootogram", ndraws = 100)
 ```
 y = the observed data  
 yrep = the predictive (posterior) distribution
@@ -211,11 +245,127 @@ abun_biogeo_model |> conditional_effects() |> plot(ask = FALSE, points = FALSE)
 
 ## Summary table
 ```{r}
-fixef_table(abun_biogeo_model)
+knitr::kable(fixef_table(abun_biogeo_model), digits = 3)
+```
+
+
+# Model comparison
+Poisson, zero-inflated negbinom and a nested random effect against the primary model.
+
+```{r}
+# Same sampler settings as the primary model
+fit_abun <- function(name, formula = abun_biogeo_form, priors = abun_biogeo_priors) {
+  brm(formula,
+      data = predsum,
+      prior = priors,
+      chains = 3, cores = 3, iter = 5000, warmup = 1000, thin = 4, seed = 1234,
+      control = list(adapt_delta = 0.99, max_treedepth = 20),
+      refresh = 0,
+      backend = "cmdstanr",
+      save_pars = save_pars(all = TRUE),
+      file = model_file(name), file_refit = "on_change")
+}
+
+fixed_part <- No_Preds ~ scale(dCT) + scale(dGBR) + scale(Reef_100) + scale(Reef_1_Area) + (1|Site)
+
+abun_models <- list(
+  "Negbinom (primary)" = abun_biogeo_model,
+  "Poisson" = fit_abun("abun_poisson",
+                       formula = bf(fixed_part, family = poisson(link = "log")),
+                       priors = abun_coef_priors),
+  "Zero-inflated negbinom" = fit_abun("abun_zinb",
+                                      formula = bf(fixed_part, zi ~ 1, family = zero_inflated_negbinomial(link = "log")),
+                                      priors = abun_biogeo_priors +
+                                        prior(logistic(0, 1), class = "Intercept", dpar = "zi")),
+  "Negbinom, Reef/Site" = fit_abun("abun_nb_nested",
+                                   formula = bf(update(fixed_part, . ~ . - (1|Site) + (1|Reef_1/Site)),
+                                                family = negbinomial(link = "log")))
+)
+```
+
+```{r}
+abun_loos <- map(abun_models, brms::loo)
+
+# Observations with Pareto k > 0.7 make the LOO estimate unreliable
+high_k <- \(l) sum(loo::pareto_k_values(l) > 0.7)
+k_initial <- map_int(abun_loos, high_k)
+
+# Moment matching for any model that needs it
+abun_loos <- map2(abun_models, abun_loos,
+                  \(m, l) if (high_k(l) > 0) brms::loo(m, moment_match = TRUE) else l)
+
+abun_k <- tibble(model = names(abun_models),
+                 high_k_initial = k_initial,
+                 high_k_final = map_int(abun_loos, high_k))
+
+abun_loo_compare <- loo::loo_compare(abun_loos)
+
+knitr::kable(abun_k)
+print(abun_loo_compare, simplify = FALSE)
+```
+
+NB the predictors are all reef-level, so how much the reef random effect changes the slope intervals matters as well as the LOO ranking:
+
+```{r}
+knitr::kable(fixef_table(abun_models[["Negbinom, Reef/Site"]]), digits = 3)
+```
+
+
+# Prior sensitivity
+The primary shape prior, gamma(2, 0.1), has a median of about 17, far above the posterior. Check whether that, or the width of the slope prior, affects the estimates.
+
+```{r}
+with_shape <- \(p) abun_coef_priors + p
+
+abun_prior_sets <- list(
+  "shape gamma(2, 0.1), b normal(0, 0.25) [primary]" = abun_biogeo_model,
+  "shape gamma(2, 1)" = fit_abun("abun_nb_shape_gamma21",
+                                 priors = with_shape(prior(gamma(2, 1), class = "shape"))),
+  "shape exponential(1)" = fit_abun("abun_nb_shape_exp1",
+                                    priors = with_shape(prior(exponential(1), class = "shape"))),
+  "shape inv_gamma(0.4, 0.3)" = fit_abun("abun_nb_shape_invgamma",
+                                         priors = with_shape(prior(inv_gamma(0.4, 0.3), class = "shape"))),
+  "b normal(0, 0.5)" = fit_abun("abun_nb_b05",
+                                priors = prior(normal(1, 2), class = "Intercept") +
+                                  prior(normal(0, 0.5), class = "b") +
+                                  prior(gamma(2, 0.1), class = "shape"))
+)
+
+abun_sensitivity <- map(abun_prior_sets, fixef_table) |>
+  list_rbind(names_to = "priors")
+
+abun_sensitivity |>
+  select(priors, variable, median, lower, upper, Pl, Pg) |>
+  knitr::kable(digits = 3)
 ```
 
 
 # Save
 ```{r}
 save(abun_biogeo_model, file = here::here("data/Rdata/abun_biogeo_model.Rda"))
+
+# Diagnostics and checks, used by code/summarise_results.R
+ks <- testUniformity(resids, plot = FALSE)
+disp <- testDispersion(resids, plot = FALSE)
+zi <- testZeroInflation(resids, plot = FALSE)
+
+abun_checks <- list(
+  n_reefs = nrow(reef_preds),
+  cor = abun_cor,
+  vif = abun_vif,
+  diagnostics = tibble(
+    max_rhat = max(brms::rhat(abun_biogeo_model), na.rm = TRUE),
+    divergences = sum(subset(nuts_params(abun_biogeo_model), Parameter == "divergent__")$Value),
+    KS_p = ks$p.value,
+    dispersion_p = disp$p.value,
+    zero_inflation_ratio = unname(zi$statistic),
+    zero_inflation_p = zi$p.value
+  ),
+  pareto_k = abun_k,
+  loo = abun_loo_compare,
+  nested = fixef_table(abun_models[["Negbinom, Reef/Site"]]),
+  sensitivity = abun_sensitivity
+)
+
+save(abun_checks, file = here::here("data/Rdata/abun_checks.Rda"))
 ```

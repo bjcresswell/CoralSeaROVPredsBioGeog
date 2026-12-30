@@ -38,7 +38,7 @@ abun_biogeo_model |> conditional_effects() |> plot(ask = FALSE, points = FALSE)
 
 # Summary table
 ```{r}
-fixef_table(abun_biogeo_model)
+knitr::kable(fixef_table(abun_biogeo_model), digits = 3)
 ```
 
 Only Reef_1_Area has a clear effect, so only this predictor is carried forward.

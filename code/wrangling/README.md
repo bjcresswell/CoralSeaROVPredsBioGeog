@@ -23,9 +23,9 @@ Sampling is unbalanced, a result of the opportunistic and weather dependent natu
 3. Community composition (species by site)
 
 ### Predictors
-- `dCT`, `dGBR`: distance to the Coral Triangle and the Great Barrier Reef
-- `Reef_1_Area`: reef area (kha)
-- `Reef_100`: reef area within 100 km (kha)
+- `dCT`, `dGBR`: distance to the nearest edge of the Coral Triangle and of the Great Barrier Reef (km)
+- `Reef_1_Area`: outer reef slope area (km²)
+- `Reef_100`: outer reef slope area within 100 km (km²), plus 1
 - `Benthic_Complexity`: transect-level structural complexity score (0-5)
 
 ### Random effects

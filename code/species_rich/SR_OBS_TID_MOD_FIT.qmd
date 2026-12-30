@@ -230,7 +230,7 @@ sr_biogeo_mod_final |> conditional_effects() |> plot(points = TRUE, ask = FALSE)
 
 ## Summary table and R2
 ```{r}
-fixef_table(sr_biogeo_mod_final)
+knitr::kable(fixef_table(sr_biogeo_mod_final), digits = 3)
 VarCorr(sr_biogeo_mod_final)
 bayes_R2(sr_biogeo_mod_final)
 ```
@@ -239,6 +239,7 @@ bayes_R2(sr_biogeo_mod_final)
 # Save
 ```{r}
 save(sr_biogeo_mod_final, file = here::here("data/Rdata/sr_biogeo_model.Rda"))
+save(srOBS_TID_nb_mod2, file = here::here("data/Rdata/sr_nested_model.Rda"))  # for the results summary
 ```
 
 

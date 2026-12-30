@@ -22,3 +22,5 @@ docs <- c(
 for (doc in docs) {
   quarto::quarto_render(here::here("code", doc))
 }
+
+source(here::here("code/summarise_results.R"))

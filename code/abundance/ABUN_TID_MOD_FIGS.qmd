@@ -36,7 +36,7 @@ load(here::here("data/Rdata/abun_biogeo_model.Rda"))
 # Model summary
 ```{r}
 abun_biogeo_model
-fixef_table(abun_biogeo_model)
+knitr::kable(fixef_table(abun_biogeo_model), digits = 3)
 ```
 
 
@@ -55,10 +55,10 @@ Jeffreys scale: BF 1-3 barely worth mentioning, 3-10 substantial, 10-30 strong, 
 # Effect size densities
 ```{r fig.width=42/25.4, fig.height=84/25.4}
 abun_densities <- list(
-  effect_density_panel(abun_biogeo_model, "dGBR", dGBR_pal, "GBR dist\n(km)", "P =\n0.8"),
-  effect_density_panel(abun_biogeo_model, "dCT", dCT_pal, "CT dist\n(km)", "P =\n0.72"),
-  effect_density_panel(abun_biogeo_model, "Reef_1_Area", Reef_1_Area_pal, "Reef size\n(kha)", "P =\n0.99"),
-  effect_density_panel(abun_biogeo_model, "Reef_100", Reef_100_pal, "Reef w/in\n100km (kha)", "P =\n0.62",
+  effect_density_panel(abun_biogeo_model, "dGBR", dGBR_pal, "GBR dist\n(km)"),
+  effect_density_panel(abun_biogeo_model, "dCT", dCT_pal, "CT dist\n(km)"),
+  effect_density_panel(abun_biogeo_model, "Reef_1_Area", Reef_1_Area_pal, "Reef size\n(km²)"),
+  effect_density_panel(abun_biogeo_model, "Reef_100", Reef_100_pal, "Reef w/in\n100km (km²)",
                        bottom = TRUE)
 )
 
@@ -88,7 +88,7 @@ wrap_plots(abun_trends, ncol = 1)
 ```{r fig.width=130/25.4, fig.height=80/25.4}
 scaled_abun_fig_final <-
   combine_effect_figure(abun_densities, abun_trends,
-                        expression("Predator abundance (n 150m"^{-2}*")"))
+                        expression("Predator abundance (per 150 m"^2*")"))
 
 scaled_abun_fig_final
 ```

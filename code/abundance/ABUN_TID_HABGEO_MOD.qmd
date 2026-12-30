@@ -136,7 +136,7 @@ abun_habgeo_mod |> conditional_effects() |> plot(points = FALSE, ask = FALSE)
 
 ## Summary table
 ```{r}
-fixef_table(abun_habgeo_mod)
+knitr::kable(fixef_table(abun_habgeo_mod), digits = 3)
 ```
 
 
@@ -166,10 +166,10 @@ abun_habgeo_p1 <-
   stat_lineribbon(aes(fill = Reef_1_Area), colour = "black",
                   point_interval = "median_hdci", linewidth = 0.5, .width = 0.0001) +
   theme_bjc() +
-  scale_color_manual(name = "Reef size (kha)", values = Reef_1_Area_pal) +
-  scale_fill_manual(name = "Reef size (kha)", values = Reef_1_Area_pal) +
-  scale_y_continuous(name = expression("Predicted predator\nabundance (n 150m"^{-2}*")"),
-                     limits = c(0, 25)) +
+  scale_color_manual(name = "Reef size (km²)", values = Reef_1_Area_pal) +
+  scale_fill_manual(name = "Reef size (km²)", values = Reef_1_Area_pal) +
+  scale_y_continuous(name = expression("Predicted predator\nabundance (per 150 m"^2*")")) +
+  coord_cartesian(ylim = c(0, 25)) +
   scale_x_continuous("Benthic complexity score", limits = c(0, 5)) +
   theme(axis.title.y = element_text(colour = "black", size = 7),
         axis.text.y = element_text(colour = "black", size = 7),
@@ -208,9 +208,9 @@ abun_habgeo_p2 <-
   theme_bjc() +
   scale_color_manual(values = hab_pal, name = "Benthic compl.") +
   scale_fill_manual(values = hab_pal, name = "Benthic compl.") +
-  scale_y_continuous(name = expression("Predicted predator\nabundance (n 150m"^{-2}*")"),
-                     limits = c(0, 25)) +
-  scale_x_continuous("Reef size (kha)") +
+  scale_y_continuous(name = expression("Predicted predator\nabundance (per 150 m"^2*")")) +
+  coord_cartesian(ylim = c(0, 25)) +
+  scale_x_continuous("Reef size (km²)") +
   theme(axis.title.y = element_blank(),
         axis.text.y = element_text(colour = "black", size = 7),
         axis.title.x = element_text(colour = "black", size = 7),
@@ -270,8 +270,8 @@ abun_habgeo_heatmap <-
   geom_contour(aes(z = .epred), breaks = c(1, 2, 3, 4, 5, 6), alpha = 0.5, colour = "grey20") +
   scale_y_continuous(expand = c(0,0)) +
   scale_x_continuous() +
-  scale_fill_viridis_c(option = "cividis", name = expression("Predicted abundance 150m"^{-2}*"")) +
-  labs(x = "Reef area (kha)", y = "Benthic complexity score") +
+  scale_fill_viridis_c(option = "cividis", name = expression("Predicted abundance (per 150 m"^2*")")) +
+  labs(x = "Reef area (km²)", y = "Benthic complexity score") +
   theme_bjc() +
   theme(legend.position = "inside",
         legend.position.inside = c(0.65, 0.75),

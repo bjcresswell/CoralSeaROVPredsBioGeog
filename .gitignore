@@ -30,3 +30,6 @@ output/
 *_files/
 *_cache/
 jagsboralmodel.txt
+
+# Cached model fits
+models/

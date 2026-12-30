@@ -37,7 +37,7 @@ sr_biogeo_mod_final |> conditional_effects() |> plot(ask = FALSE, points = FALSE
 
 # Summary table (link scale)
 ```{r}
-fixef_table(sr_biogeo_mod_final, exponentiate = FALSE)
+knitr::kable(fixef_table(sr_biogeo_mod_final, exponentiate = FALSE), digits = 3)
 ```
 
 Only a clear effect of Reef Area (P = 0.99), so only this predictor is carried forward.
